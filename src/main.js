@@ -17,7 +17,10 @@ export default async ({ req, res, log, error }) => {
         return res.json({ success: false, error: 'Missing reservation parameters' }, 400);
       }
 
-      log(`[ORDER PROTOCOL] Initiating ticketing sequence for: ${passenger.first_name} ${passenger.last_name}`);
+      // 🆕 Dynamic Title Resolution to satisfy Duffel schema validation rules
+      const passengerTitle = passenger.gender === 'm' ? 'mr' : 'ms';
+
+      log(`[ORDER PROTOCOL] Initiating ticketing sequence for: ${passengerTitle.toUpperCase()}. ${passenger.first_name} ${passenger.last_name}`);
 
       const orderResponse = await fetch('https://api.duffel.com/air/orders', {
         method: 'POST',
@@ -32,6 +35,7 @@ export default async ({ req, res, log, error }) => {
             selected_offers: [offerId],
             passengers: [{
               type: "adult",
+              title: passengerTitle, // 🆕 Fixed: Validated field configuration injected
               given_name: passenger.first_name,
               family_name: passenger.last_name,
               gender: passenger.gender,       // 'm' or 'f'
