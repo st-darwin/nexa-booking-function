@@ -5,15 +5,77 @@ export default async ({ req, res, log, error }) => {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+    const duffelToken = process.env.DUFFEL_ACCESS_TOKEN;
+
+    // ==========================================
+    // 🛄 PIPELINE PIPING 1: LIVE ORDER CREATION
+    // ==========================================
+    if (body.action === 'create_order') {
+      const { offerId, passenger } = body;
+
+      if (!offerId || !passenger) {
+        return res.json({ success: false, error: 'Missing reservation parameters' }, 400);
+      }
+
+      log(`[ORDER PROTOCOL] Initiating ticketing sequence for: ${passenger.first_name} ${passenger.last_name}`);
+
+      const orderResponse = await fetch('https://api.duffel.com/air/orders', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${duffelToken}`,
+          'Duffel-Version': 'v2',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          data: {
+            type: "order",
+            selected_offers: [offerId],
+            passengers: [{
+              type: "adult",
+              given_name: passenger.first_name,
+              family_name: passenger.last_name,
+              gender: passenger.gender,       // 'm' or 'f'
+              born_on: passenger.born_on,     // YYYY-MM-DD
+              email: passenger.email,
+              phone_number: passenger.phone_number // E.164 standard syntax
+            }]
+          }
+        })
+      });
+
+      const orderData = await orderResponse.json();
+
+      if (!orderResponse.ok) {
+        error(`Duffel order emission refused: ${JSON.stringify(orderData.errors)}`);
+        return res.json({ success: false, error: orderData.errors?.[0]?.message || 'Order execution error' });
+      }
+
+      log(`[SUCCESS] Booking Reference Generated: ${orderData.data?.booking_reference}`);
+
+      return res.json({
+        success: true,
+        data: {
+          bookingReference: orderData.data.booking_reference,
+          id: orderData.data.id,
+          carrier: orderData.data.owner?.name,
+          passengers: orderData.data.passengers,
+          slices: orderData.data.slices
+        }
+      });
+    }
+
+    // ==========================================
+    // 🔍 PIPELINE PIPING 2: FLIGHT OFFER MATRIX SEARCH
+    // ==========================================
     const { origin, destination, departureDate } = body;
 
     if (!origin || !destination || !departureDate) {
       return res.json({ success: false, error: 'Missing parameters' }, 400);
     }
 
-    const duffelToken = process.env.DUFFEL_ACCESS_TOKEN;
+    log(`[SEARCH PROTOCOL] Querying routing from ${origin} to ${destination}`);
 
-    const response = await fetch('https://api.duffel.com/air/offer_requests', {
+    const searchResponse = await fetch('https://api.duffel.com/air/offer_requests', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${duffelToken}`,
@@ -29,9 +91,9 @@ export default async ({ req, res, log, error }) => {
       })
     });
 
-    const duffelData = await response.json();
+    const duffelData = await searchResponse.json();
     
-    if (!response.ok) {
+    if (!searchResponse.ok) {
       error(`Duffel rejected payload: ${JSON.stringify(duffelData.errors)}`);
       return res.json({ success: false, error: duffelData.errors?.[0]?.message || 'Travel API Error' });
     }
