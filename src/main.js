@@ -7,9 +7,7 @@ export default async ({ req, res, log, error }) => {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
     const duffelToken = process.env.DUFFEL_ACCESS_TOKEN;
 
-    // ==========================================
-    // 🛄 PIPELINE PIPING 1: LIVE ORDER CREATION
-    // ==========================================
+
     if (body.action === 'create_order') {
       const { offerId, passenger } = body;
 
