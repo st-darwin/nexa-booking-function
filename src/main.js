@@ -17,11 +17,35 @@ export default async ({ req, res, log, error }) => {
         return res.json({ success: false, error: 'Missing reservation parameters' }, 400);
       }
 
+      log(`[ORDER PROTOCOL] Fetching offer details to map passenger token nodes for ID: ${offerId}`);
+
+      // 🔄 STEP 1: Fetch the original offer details from Duffel to extract its pre-allocated passenger ID
+      const offerFetchResponse = await fetch(`https://api.duffel.com/air/offers/${offerId}`, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${duffelToken}`,
+          'Duffel-Version': 'v2'
+        }
+      });
+      
+      const offerDetails = await offerFetchResponse.json();
+
+      if (!offerFetchResponse.ok) {
+        error(`Failed to retrieve passenger offer context: ${JSON.stringify(offerDetails.errors)}`);
+        return res.json({ success: false, error: 'Could not authenticate flight offer metadata from carrier.' });
+      }
+
+      const duffelPassengerId = offerDetails.data?.passengers?.[0]?.id;
+      if (!duffelPassengerId) {
+        return res.json({ success: false, error: 'Aviation system failed to resolve structural passenger identity context.' });
+      }
+
       // 🆕 Dynamic Title Resolution to satisfy Duffel schema validation rules
       const passengerTitle = passenger.gender === 'm' ? 'mr' : 'ms';
 
       log(`[ORDER PROTOCOL] Initiating ticketing sequence for: ${passengerTitle.toUpperCase()}. ${passenger.first_name} ${passenger.last_name}`);
 
+      // 🚀 STEP 2: Create the final order with the verified passenger ID injected
       const orderResponse = await fetch('https://api.duffel.com/air/orders', {
         method: 'POST',
         headers: {
@@ -34,8 +58,9 @@ export default async ({ req, res, log, error }) => {
             type: "order",
             selected_offers: [offerId],
             passengers: [{
+              id: duffelPassengerId, // 🆕 Fixed: Passing the verified reference token node back to Duffel
               type: "adult",
-              title: passengerTitle, // 🆕 Fixed: Validated field configuration injected
+              title: passengerTitle,
               given_name: passenger.first_name,
               family_name: passenger.last_name,
               gender: passenger.gender,       // 'm' or 'f'
