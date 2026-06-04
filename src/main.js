@@ -17,9 +17,9 @@ export default async ({ req, res, log, error }) => {
         return res.json({ success: false, error: 'Missing reservation parameters' }, 400);
       }
 
-      log(`[ORDER PROTOCOL] Fetching offer details to map passenger token nodes for ID: ${offerId}`);
+      log(`[ORDER PROTOCOL] Fetching offer details to map passenger token nodes and pricing for ID: ${offerId}`);
 
-      // 🔄 STEP 1: Fetch the original offer details from Duffel to extract its pre-allocated passenger ID
+      // 🔄 STEP 1: Fetch original offer metadata to extract pre-allocated passenger IDs & required price vectors
       const offerFetchResponse = await fetch(`https://api.duffel.com/air/offers/${offerId}`, {
         method: 'GET',
         headers: {
@@ -36,16 +36,19 @@ export default async ({ req, res, log, error }) => {
       }
 
       const duffelPassengerId = offerDetails.data?.passengers?.[0]?.id;
-      if (!duffelPassengerId) {
-        return res.json({ success: false, error: 'Aviation system failed to resolve structural passenger identity context.' });
+      const totalAmount = offerDetails.data?.total_amount;
+      const totalCurrency = offerDetails.data?.total_currency;
+
+      if (!duffelPassengerId || !totalAmount || !totalCurrency) {
+        return res.json({ success: false, error: 'Aviation system failed to resolve structural identity or pricing context.' });
       }
 
-      // 🆕 Dynamic Title Resolution to satisfy Duffel schema validation rules
+      // Dynamic Title Resolution to satisfy Duffel schema validation rules
       const passengerTitle = passenger.gender === 'm' ? 'mr' : 'ms';
 
-      log(`[ORDER PROTOCOL] Initiating ticketing sequence for: ${passengerTitle.toUpperCase()}. ${passenger.first_name} ${passenger.last_name}`);
+      log(`[ORDER PROTOCOL] Initiating ticketing sequence for: ${passengerTitle.toUpperCase()}. ${passenger.first_name} ${passenger.last_name} | Amount: ${totalAmount} ${totalCurrency}`);
 
-      // 🚀 STEP 2: Create the final order with the verified passenger ID injected
+      // 🚀 STEP 2: Create the final order with verified passenger ID and Sandbox Wallet payment routing injected
       const orderResponse = await fetch('https://api.duffel.com/air/orders', {
         method: 'POST',
         headers: {
@@ -55,10 +58,10 @@ export default async ({ req, res, log, error }) => {
         },
         body: JSON.stringify({
           data: {
-            type: "order",
+            type: "instant",
             selected_offers: [offerId],
             passengers: [{
-              id: duffelPassengerId, // 🆕 Fixed: Passing the verified reference token node back to Duffel
+              id: duffelPassengerId,
               type: "adult",
               title: passengerTitle,
               given_name: passenger.first_name,
@@ -67,6 +70,11 @@ export default async ({ req, res, log, error }) => {
               born_on: passenger.born_on,     // YYYY-MM-DD
               email: passenger.email,
               phone_number: passenger.phone_number // E.164 standard syntax
+            }],
+            payments: [{ // 🆕 Fixed: Passing required payment confirmation node to authorize ticketing instantly
+              type: "balance",
+              amount: totalAmount,
+              currency: totalCurrency
             }]
           }
         })
