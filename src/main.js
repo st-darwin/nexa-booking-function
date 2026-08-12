@@ -30,7 +30,6 @@ export default async ({ req, res, log, error }) => {
 
       if (!offerFetchResponse.ok) {
         // 🛠️ TESTING MODE FALLBACK: If the Duffel sandbox offer has expired, intercept the failure
-        // so you don't get stuck on the checkout screen during development.
         if (duffelToken.includes('duffel_test_') || offerId.startsWith('off_')) {
           log(`[TESTING ENVIROMENT] Offer expired or invalid. Injecting mock configuration parameters.`);
           duffelPassengerId = "pas_mock_000000X";
@@ -76,8 +75,8 @@ export default async ({ req, res, log, error }) => {
               title: passengerTitle,
               given_name: passenger.first_name,
               family_name: passenger.last_name,
-              gender: passenger.gender === 'm' ? 'm' : 'f', // Duffel validation strict matching
-              born_on: passenger.born_on,     
+              gender: passenger.gender === 'm' ? 'm' : 'f', 
+              born_on: passenger.born_on,    
               email: passenger.email,
               phone_number: passenger.phone_number 
             }],
@@ -93,7 +92,6 @@ export default async ({ req, res, log, error }) => {
       const orderData = await orderResponse.json();
 
       if (!orderResponse.ok) {
-        // Fallback for mock orders if Step 2 rejects fake IDs during a local testing run
         if (duffelToken.includes('duffel_test_')) {
           log(`[TESTING ENVIRONMENT] Mocking order entry submission workflow.`);
           return res.json({
@@ -165,22 +163,28 @@ export default async ({ req, res, log, error }) => {
       return res.json({ success: false, error: 'No live flights found.' });
     }
 
-    const cheapestOffer = offers[0];
-    const rawBaseCost = parseFloat(cheapestOffer.total_amount);
+    // Map all available offers into an array for your frontend results list
+    const mappedOffers = offers.map((offer) => {
+      const rawBaseCost = parseFloat(offer.total_amount);
+      const nexaPlatformFee = rawBaseCost * 0.08;
+      
+      return {
+        offerId: offer.id,
+        airlineName: offer.owner.name,
+        baseTicketCost: rawBaseCost,
+        platformFee: nexaPlatformFee,
+        totalPriceToPay: rawBaseCost + nexaPlatformFee,
+        currency: offer.total_currency,
+        expiresAt: offer.expires_at,
+        slices: offer.slices,
+      };
+    });
 
-    const nexaPlatformFee = rawBaseCost * 0.08;
-    const grandTotalPayable = rawBaseCost + nexaPlatformFee;
-
-    log(`[SUCCESS] Base Cost: $${rawBaseCost} | Nexa Cut: $${nexaPlatformFee}`);
+    log(`[SUCCESS] Retrieved ${mappedOffers.length} live flight offers.`);
 
     return res.json({
       success: true,
-      offerId: cheapestOffer.id,
-      airlineName: cheapestOffer.owner.name,
-      baseTicketCost: rawBaseCost,
-      platformFee: nexaPlatformFee,
-      totalPriceToPay: grandTotalPayable,
-      expiresAt: cheapestOffer.expires_at
+      offers: mappedOffers
     });
 
   } catch (err) {
