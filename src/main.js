@@ -49,7 +49,6 @@ export default async ({ req, res, log, error }) => {
         return res.json({ success: false, error: 'Aviation system failed to resolve structural identity or pricing context.' });
       }
 
-      // Dynamic Title Resolution (Duffel accepts: mr, ms, mrs, miss, dr, prof)
       let passengerTitle = 'mr';
       if (passenger.gender === 'f' || passenger.gender === 'female') {
         passengerTitle = 'ms';
@@ -125,9 +124,9 @@ export default async ({ req, res, log, error }) => {
     }
 
     // ==========================================
-    // 🔍 PIPELINE PIPING 2: FLIGHT OFFER MATRIX SEARCH
+    // 🔍 SEARCH ROUTINE
     // ==========================================
-    const { origin, destination, departureDate } = body;
+    const { origin, destination, departureDate, travelClass } = body;
 
     if (!origin || !destination || !departureDate) {
       return res.json({ success: false, error: 'Missing parameters' }, 400);
@@ -146,7 +145,7 @@ export default async ({ req, res, log, error }) => {
         data: {
           slices: [{ origin, destination, departure_date: departureDate }],
           passengers: [{ type: "adult" }],
-          cabin_class: "economy"
+          cabin_class: travelClass || "economy"
         }
       })
     });
@@ -163,7 +162,6 @@ export default async ({ req, res, log, error }) => {
       return res.json({ success: false, error: 'No live flights found.' });
     }
 
-    // Map all available offers into an array for your frontend results list
     const mappedOffers = offers.map((offer) => {
       const rawBaseCost = parseFloat(offer.total_amount);
       const nexaPlatformFee = rawBaseCost * 0.08;
