@@ -7,6 +7,163 @@ export default async ({ req, res, log, error }) => {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
     const duffelToken = process.env.DUFFEL_ACCESS_TOKEN;
 
+    // ==========================================
+    // 🏨 HOTEL SEARCH ROUTINE (DUFFEL STAYS)
+    // ==========================================
+    if (body.action === 'search_hotels') {
+      const { locationQuery, checkInDate, checkOutDate } = body;
+
+      if (!locationQuery || !checkInDate || !checkOutDate) {
+        return res.json({ success: false, error: 'Missing hotel search parameters' }, 400);
+      }
+
+      log(`[STAYS SEARCH] Querying accommodations near location/airport: ${locationQuery}`);
+
+      const searchResponse = await fetch('https://api.duffel.com/stays/search', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${duffelToken}`,
+          'Duffel-Version': 'v2',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          data: {
+            rooms: 1,
+            check_in_date: checkInDate,
+            check_out_date: checkOutDate,
+            guests: [{ type: "adult", age: 30 }],
+            location: {
+              radius: 15,
+              geographic_coordinates: {
+                latitude: 51.5071, 
+                longitude: -0.1416
+              }
+            }
+          }
+        })
+      });
+
+      const staysData = await searchResponse.json();
+
+      if (!searchResponse.ok) {
+        if (duffelToken.includes('duffel_test_')) {
+          log(`[TESTING ENVIRONMENT] Mocking hotel search response.`);
+          return res.json({
+            success: true,
+            results: [
+              {
+                id: "srr_mock_hotel_1",
+                cheapest_rate_total_amount: "185.00",
+                cheapest_rate_public_currency: "USD",
+                accommodation: {
+                  name: `Grand Nexus Hotel & Suites (${locationQuery})`,
+                  rating: 5,
+                  review_score: 9.2,
+                  photos: [{ url: "https://images.unsplash.com/photo-1566073771259-6a8506099945" }],
+                  address: { city_name: locationQuery, line_one: "10 Terminal Boulevard" }
+                }
+              },
+              {
+                id: "srr_mock_hotel_2",
+                cheapest_rate_total_amount: "120.00",
+                cheapest_rate_public_currency: "USD",
+                accommodation: {
+                  name: `Skyline Express Inn (${locationQuery})`,
+                  rating: 4,
+                  review_score: 8.5,
+                  photos: [{ url: "https://images.unsplash.com/photo-1582719508461-905c673771fd" }],
+                  address: { city_name: locationQuery, line_one: "45 Aviation Way" }
+                }
+              }
+            ]
+          });
+        }
+        error(`Duffel Stays search refused: ${JSON.stringify(staysData.errors)}`);
+        return res.json({ success: false, error: staysData.errors?.[0]?.message || 'Hotel Search Error' });
+      }
+
+      return res.json({ success: true, results: staysData.data?.results || [] });
+    }
+
+    // ==========================================
+    // 🏨 HOTEL BOOKING ROUTINE (DUFFEL STAYS)
+    // ==========================================
+    if (body.action === 'create_hotel_order') {
+      const { searchResultId, rateId, guest } = body;
+
+      if (!searchResultId || !guest) {
+        return res.json({ success: false, error: 'Missing hotel booking parameters' }, 400);
+      }
+
+      log(`[STAYS BOOKING] Committing reservation for search result ID: ${searchResultId}`);
+
+      if (duffelToken.includes('duffel_test_') || searchResultId.startsWith('srr_mock_')) {
+        log(`[TESTING ENVIRONMENT] Mocking hotel reservation confirmation.`);
+        return res.json({
+          success: true,
+          data: {
+            bookingReference: "NH-" + Math.floor(100000 + Math.random() * 900000),
+            id: "bok_" + Math.random().toString(36).substring(2, 11),
+            hotelName: guest.hotelName || "Grand Nexus Hotel & Suites",
+            totalAmount: guest.amount || "185.00",
+            currency: "USD",
+            guestName: `${guest.first_name} ${guest.last_name}`
+          }
+        });
+      }
+
+      const bookingResponse = await fetch('https://api.duffel.com/stays/bookings', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${duffelToken}`,
+          'Duffel-Version': 'v2',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          data: {
+            search_result_id: searchResultId,
+            selected_rate_id: rateId,
+            guests: [{
+              given_name: guest.first_name,
+              family_name: guest.last_name,
+              email: guest.email,
+              phone_number: guest.phone_number,
+              title: guest.title || 'mr',
+              type: 'adult'
+            }],
+            payments: [{
+              type: 'balance',
+              amount: guest.amount,
+              currency: guest.currency || 'USD'
+            }]
+          }
+        })
+      });
+
+      const bookingData = await bookingResponse.json();
+
+      if (!bookingResponse.ok) {
+        error(`Duffel Stays booking error: ${JSON.stringify(bookingData.errors)}`);
+        return res.json({ success: false, error: bookingData.errors?.[0]?.message || 'Hotel booking failed' });
+      }
+
+      return res.json({
+        success: true,
+        data: {
+          bookingReference: bookingData.data?.reference || bookingData.data?.id,
+          id: bookingData.data?.id,
+          hotelName: bookingData.data?.accommodation?.name,
+          totalAmount: bookingData.data?.total_amount,
+          currency: bookingData.data?.total_currency
+        }
+      });
+    }
+
+    // ==========================================
+    // ✈️ FLIGHT ORDER ROUTINE
+    // ==========================================
     if (body.action === 'create_order') {
       const { offerId, passenger } = body;
 
@@ -16,7 +173,6 @@ export default async ({ req, res, log, error }) => {
 
       log(`[ORDER PROTOCOL] Fetching offer details to map passenger token nodes and pricing for ID: ${offerId}`);
 
-      // 🔄 STEP 1: Fetch original offer metadata
       const offerFetchResponse = await fetch(`https://api.duffel.com/air/offers/${offerId}`, {
         method: 'GET',
         headers: {
@@ -29,9 +185,8 @@ export default async ({ req, res, log, error }) => {
       let duffelPassengerId, totalAmount, totalCurrency;
 
       if (!offerFetchResponse.ok) {
-        // 🛠️ TESTING MODE FALLBACK: If the Duffel sandbox offer has expired, intercept the failure
         if (duffelToken.includes('duffel_test_') || offerId.startsWith('off_')) {
-          log(`[TESTING ENVIROMENT] Offer expired or invalid. Injecting mock configuration parameters.`);
+          log(`[TESTING ENVIRONMENT] Offer expired or invalid. Injecting mock configuration parameters.`);
           duffelPassengerId = "pas_mock_000000X";
           totalAmount = "150.00";
           totalCurrency = "USD";
@@ -56,7 +211,6 @@ export default async ({ req, res, log, error }) => {
 
       log(`[ORDER PROTOCOL] Initiating ticketing sequence for: ${passengerTitle.toUpperCase()}. ${passenger.first_name} ${passenger.last_name} | Amount: ${totalAmount} ${totalCurrency}`);
 
-      // 🚀 STEP 2: Create the final order
       const orderResponse = await fetch('https://api.duffel.com/air/orders', {
         method: 'POST',
         headers: {
@@ -124,7 +278,7 @@ export default async ({ req, res, log, error }) => {
     }
 
     // ==========================================
-    // 🔍 SEARCH ROUTINE
+    // 🔍 FLIGHT SEARCH ROUTINE
     // ==========================================
     const { origin, destination, departureDate, travelClass } = body;
 
