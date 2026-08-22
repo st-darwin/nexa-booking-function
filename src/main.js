@@ -22,7 +22,7 @@ export default async ({ req, res, log, error }) => {
     }
 
     // ==========================================
-    // 🏨 HOTEL SEARCH ROUTINE (DUFFEL STAYS)
+    // 🏨 HOTEL SEARCH ROUTINE (DYNAMIC GEOCODING)
     // ==========================================
     if (body.action === 'search_hotels') {
       const { locationQuery, checkInDate, checkOutDate } = body;
@@ -31,7 +31,53 @@ export default async ({ req, res, log, error }) => {
         return res.json({ success: false, error: 'Missing hotel search parameters' }, 400);
       }
 
-      log(`[STAYS SEARCH] Querying accommodations near location/airport: ${locationQuery}`);
+      log(`[STAYS RESOLUTION] Resolving coordinates for location query/airport: ${locationQuery}`);
+
+      // Step 1: Dynamically resolve airport/city code to geographic coordinates
+      let latitude = 51.5071; // Default fallback if lookup fails
+      let longitude = -0.1416;
+
+      try {
+        const airportRes = await fetch(`https://api.duffel.com/air/airports/${locationQuery.toUpperCase()}`, {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${duffelToken}`,
+            'Duffel-Version': 'v2',
+            'Accept': 'application/json'
+          }
+        });
+
+        const parsedAirport = await parseApiResponse(airportRes);
+        if (airportRes.ok && parsedAirport.data?.data) {
+          const airportData = parsedAirport.data.data;
+          if (airportData.latitude && airportData.longitude) {
+            latitude = airportData.latitude;
+            longitude = airportData.longitude;
+            log(`[COORDINATES RESOLVED] ${locationQuery} -> Lat: ${latitude}, Lon: ${longitude}`);
+          }
+        } else {
+          // Fallback search via air/airports list query filter
+          const searchAirportsRes = await fetch(`https://api.duffel.com/air/airports?iata_code=${locationQuery.toUpperCase()}`, {
+            method: 'GET',
+            headers: {
+              'Authorization': `Bearer ${duffelToken}`,
+              'Duffel-Version': 'v2',
+              'Accept': 'application/json'
+            }
+          });
+          const parsedSearch = await parseApiResponse(searchAirportsRes);
+          if (searchAirportsRes.ok && parsedSearch.data?.data?.[0]) {
+            latitude = parsedSearch.data.data[0].latitude;
+            longitude = parsedSearch.data.data[0].longitude;
+            log(`[COORDINATES SEARCHED] ${locationQuery} -> Lat: ${latitude}, Lon: ${longitude}`);
+          }
+        }
+      } catch (geoErr) {
+        log(`[GEOCODE WARNING] Failed to lookup dynamic coordinates: ${geoErr.message}`);
+      }
+
+      // Step 2: Query Duffel Stays using the dynamically resolved coordinates
+      log(`[STAYS SEARCH] Querying accommodations near dynamic coordinates [${latitude}, ${longitude}]`);
 
       const searchResponse = await fetch('https://api.duffel.com/stays/search', {
         method: 'POST',
@@ -48,10 +94,10 @@ export default async ({ req, res, log, error }) => {
             check_out_date: checkOutDate,
             guests: [{ type: "adult", age: 30 }],
             location: {
-              radius: 15,
+              radius: 20,
               geographic_coordinates: {
-                latitude: 51.5071, 
-                longitude: -0.1416
+                latitude: latitude,
+                longitude: longitude
               }
             }
           }
@@ -61,37 +107,9 @@ export default async ({ req, res, log, error }) => {
       const parsed = await parseApiResponse(searchResponse);
 
       if (!searchResponse.ok || !parsed.data) {
-        // Safe robust fallback mock payload to completely prevent unexpected string crashes during dev/testing
-        log(`[FALLBACK] Stays search failed or unauthorized. Injecting mock results.`);
-        return res.json({
-          success: true,
-          results: [
-            {
-              id: "srr_mock_hotel_1",
-              cheapest_rate_total_amount: "185.00",
-              cheapest_rate_public_currency: "USD",
-              accommodation: {
-                name: `Grand Nexus Hotel & Suites (${locationQuery})`,
-                rating: 5,
-                review_score: 9.2,
-                photos: [{ url: "https://images.unsplash.com/photo-1566073771259-6a8506099945" }],
-                address: { city_name: locationQuery, line_one: "10 Terminal Boulevard" }
-              }
-            },
-            {
-              id: "srr_mock_hotel_2",
-              cheapest_rate_total_amount: "120.00",
-              cheapest_rate_public_currency: "USD",
-              accommodation: {
-                name: `Skyline Express Inn (${locationQuery})`,
-                rating: 4,
-                review_score: 8.5,
-                photos: [{ url: "https://images.unsplash.com/photo-1582719508461-905c673771fd" }],
-                address: { city_name: locationQuery, line_one: "45 Aviation Way" }
-              }
-            }
-          ]
-        });
+        const errDetails = parsed.data?.errors?.[0]?.message || parsed.text || 'Stays search failure';
+        error(`Duffel Stays search error: ${errDetails}`);
+        return res.json({ success: false, error: `Could not fetch live hotels for ${locationQuery}: ${errDetails}` });
       }
 
       return res.json({ success: true, results: parsed.data.data?.results || [] });
